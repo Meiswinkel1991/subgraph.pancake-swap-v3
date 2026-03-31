@@ -1,109 +1,95 @@
+/* eslint-disable prefer-const */
+import { Address } from "@graphprotocol/graph-ts";
 import {
-  Approval as ApprovalEvent,
-  ApprovalForAll as ApprovalForAllEvent,
-  Collect as CollectEvent,
   DecreaseLiquidity as DecreaseLiquidityEvent,
-  IncreaseLiquidity as IncreaseLiquidityEvent,
-  Transfer as TransferEvent
-} from "../generated/NonfungiblePositionManager/NonfungiblePositionManager"
-import {
-  Approval,
-  ApprovalForAll,
-  Collect,
-  DecreaseLiquidity,
   IncreaseLiquidity,
-  Transfer
-} from "../generated/schema"
+  Transfer,
+  Collect as CollectEvent,
+} from "../generated/NonfungiblePositionManager/NonfungiblePositionManager";
+import { loadTransaction, updateUserPosition } from "./utils/schema";
+import { ADDRESS_ZERO, MASTERCHEF_ADDRESS, ZERO_BI } from "./utils/constants";
+import { Collect, DecreaseLiquidity, UserPosition } from "../generated/schema";
 
-export function handleApproval(event: ApprovalEvent): void {
-  let entity = new Approval(
-    event.transaction.hash.concatI32(event.logIndex.toI32())
-  )
-  entity.owner = event.params.owner
-  entity.approved = event.params.approved
-  entity.tokenId = event.params.tokenId
-
-  entity.blockNumber = event.block.number
-  entity.blockTimestamp = event.block.timestamp
-  entity.transactionHash = event.transaction.hash
-
-  entity.save()
-}
-
-export function handleApprovalForAll(event: ApprovalForAllEvent): void {
-  let entity = new ApprovalForAll(
-    event.transaction.hash.concatI32(event.logIndex.toI32())
-  )
-  entity.owner = event.params.owner
-  entity.operator = event.params.operator
-  entity.approved = event.params.approved
-
-  entity.blockNumber = event.block.number
-  entity.blockTimestamp = event.block.timestamp
-  entity.transactionHash = event.transaction.hash
-
-  entity.save()
-}
-
-export function handleCollect(event: CollectEvent): void {
-  let entity = new Collect(
-    event.transaction.hash.concatI32(event.logIndex.toI32())
-  )
-  entity.tokenId = event.params.tokenId
-  entity.recipient = event.params.recipient
-  entity.amount0 = event.params.amount0
-  entity.amount1 = event.params.amount1
-
-  entity.blockNumber = event.block.number
-  entity.blockTimestamp = event.block.timestamp
-  entity.transactionHash = event.transaction.hash
-
-  entity.save()
+export function handleIncreaseLiquidity(event: IncreaseLiquidity): void {
+  let transaction = loadTransaction(event);
+  transaction.tokenId = event.params.tokenId;
+  transaction.increaseLiquidityAmount = event.params.liquidity;
+  transaction.save();
+  updateUserPosition(event, transaction);
 }
 
 export function handleDecreaseLiquidity(event: DecreaseLiquidityEvent): void {
-  let entity = new DecreaseLiquidity(
-    event.transaction.hash.concatI32(event.logIndex.toI32())
-  )
-  entity.tokenId = event.params.tokenId
-  entity.liquidity = event.params.liquidity
-  entity.amount0 = event.params.amount0
-  entity.amount1 = event.params.amount1
+  let transaction = loadTransaction(event);
+  transaction.tokenId = event.params.tokenId;
+  transaction.decreaseLiquidityAmount = event.params.liquidity;
+  transaction.save();
 
-  entity.blockNumber = event.block.number
-  entity.blockTimestamp = event.block.timestamp
-  entity.transactionHash = event.transaction.hash
+  let userPosition = UserPosition.load(event.params.tokenId.toString());
+  if (userPosition) {
+    let decreaseLiquidity = DecreaseLiquidity.load(
+      event.transaction.hash.concatI32(event.logIndex.toI32())
+    );
 
-  entity.save()
+    if (!decreaseLiquidity) {
+      decreaseLiquidity = new DecreaseLiquidity(
+        event.transaction.hash.concatI32(event.logIndex.toI32())
+      );
+      decreaseLiquidity.liquidity = event.params.liquidity;
+      decreaseLiquidity.amount0 = event.params.amount0;
+      decreaseLiquidity.amount1 = event.params.amount1;
+      decreaseLiquidity.position = userPosition.id;
+      decreaseLiquidity.blockNumber = event.block.number;
+      decreaseLiquidity.blockTimestamp = event.block.timestamp;
+      decreaseLiquidity.transactionHash = event.transaction.hash;
+      decreaseLiquidity.save();
+    }
+  }
+
+  updateUserPosition(event, transaction);
 }
 
-export function handleIncreaseLiquidity(event: IncreaseLiquidityEvent): void {
-  let entity = new IncreaseLiquidity(
-    event.transaction.hash.concatI32(event.logIndex.toI32())
-  )
-  entity.tokenId = event.params.tokenId
-  entity.liquidity = event.params.liquidity
-  entity.amount0 = event.params.amount0
-  entity.amount1 = event.params.amount1
-
-  entity.blockNumber = event.block.number
-  entity.blockTimestamp = event.block.timestamp
-  entity.transactionHash = event.transaction.hash
-
-  entity.save()
+export function handleTransfer(event: Transfer): void {
+  let transaction = loadTransaction(event);
+  if (event.params.from.equals(Address.fromString(ADDRESS_ZERO))) {
+    transaction.positionOwner = event.params.to;
+  } else {
+    let userPosition = UserPosition.load(event.params.tokenId.toString());
+    if (userPosition) {
+      userPosition.owner = event.params.to;
+      if (!event.params.to.equals(Address.fromString(MASTERCHEF_ADDRESS))) {
+        userPosition.originOwner = event.params.to;
+      }
+      userPosition.save();
+    }
+  }
+  transaction.save();
 }
 
-export function handleTransfer(event: TransferEvent): void {
-  let entity = new Transfer(
-    event.transaction.hash.concatI32(event.logIndex.toI32())
-  )
-  entity.from = event.params.from
-  entity.to = event.params.to
-  entity.tokenId = event.params.tokenId
+export function handleCollect(event: CollectEvent): void {
+  let userPosition = UserPosition.load(event.params.tokenId.toString());
+  if (userPosition) {
+    let collect = Collect.load(
+      event.transaction.hash.concatI32(event.logIndex.toI32())
+    );
+    if (!collect) {
+      collect = new Collect(
+        event.transaction.hash.concatI32(event.logIndex.toI32())
+      );
+      collect.amount0 = ZERO_BI;
+      collect.amount1 = ZERO_BI;
+    }
 
-  entity.blockNumber = event.block.number
-  entity.blockTimestamp = event.block.timestamp
-  entity.transactionHash = event.transaction.hash
+    collect.amount0 = collect.amount0.plus(event.params.amount0);
+    collect.amount1 = collect.amount1.plus(event.params.amount1);
+    collect.tokenId = event.params.tokenId;
+    collect.recipient = event.params.recipient;
 
-  entity.save()
+    collect.position = userPosition.id;
+
+    collect.blockNumber = event.block.number;
+    collect.blockTimestamp = event.block.timestamp;
+    collect.transactionHash = event.transaction.hash;
+
+    collect.save();
+  }
 }

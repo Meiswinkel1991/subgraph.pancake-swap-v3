@@ -2,7 +2,15 @@
   "bsc": {
     "NonfungiblePositionManager": {
       "address": "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364",
-      "startBlock": 26931961
+      "startBlock": 69550757
+    },
+    "MasterChefV3": {
+      "address": "0x556B9306565093C855AEA9AE92A594704c2Cd59e",
+      "startBlock": 69550757
+    },
+    "PancakeV3Factory": {
+      "address": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
+      "startBlock": 69450757
     }
   }
 }
