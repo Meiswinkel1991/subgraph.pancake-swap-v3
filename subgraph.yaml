@@ -5,26 +5,46 @@ schema:
   file: ./schema.graphql
 dataSources:
   - kind: ethereum
-    name: NonfungiblePositionManager
+    name: VaultFactory
     network: bsc
     source:
-      address: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364"
-      abi: NonfungiblePositionManager
-      startBlock: 69550757
+      address: "0xc245f625b416F8Da96dD0Bfc3d190cd9FeC262A3"
+      abi: VaultFactory
+      startBlock: 72225292
     mapping:
       kind: ethereum/events
       apiVersion: 0.0.9
       language: wasm/assemblyscript
       entities:
-        - Pool
-        - Token
+        - Vault
+      abis:
+        - name: VaultFactory
+          file: ./abis/VaultFactory.json
+      eventHandlers:
+        - event: VaultProxyDeployed(indexed address,indexed address,uint256,uint256)
+          handler: handleVaultProxyDeployed
+      file: ./src/vault-factory.ts
+  - kind: ethereum
+    name: NonfungiblePositionManager
+    network: bsc
+    source:
+      address: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364"
+      abi: NonfungiblePositionManager
+      startBlock: 72225292
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.9
+      language: wasm/assemblyscript
+      entities:
+        - Vault
+        - UserPosition
+        - DecreaseLiquidity
+        - Collect
       abis:
         - name: NonfungiblePositionManager
           file: ./abis/NonfungiblePositionManager.json
         - name: PancakeV3Factory
           file: ./abis/PancakeV3Factory.json
-        - name: PancakeV3Pool
-          file: ./abis/PancakeV3Pool.json
       eventHandlers:
         - event: IncreaseLiquidity(indexed uint256,uint128,uint256,uint256)
           handler: handleIncreaseLiquidity
@@ -41,13 +61,14 @@ dataSources:
     source:
       address: "0x556B9306565093C855AEA9AE92A594704c2Cd59e"
       abi: MasterChefV3
-      startBlock: 69550757
+      startBlock: 72225292
     mapping:
       kind: ethereum/events
       apiVersion: 0.0.9
       language: wasm/assemblyscript
       entities:
         - Harvest
+        - UserPosition
       abis:
         - name: MasterChefV3
           file: ./abis/MasterChefV3.json
@@ -55,58 +76,3 @@ dataSources:
         - event: Harvest(indexed address,address,indexed uint256,indexed uint256,uint256)
           handler: handleHarvest
       file: ./src/master-chef-v-3.ts
-  - kind: ethereum
-    name: PancakeV3Factory
-    network: bsc
-    source:
-      address: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865"
-      abi: PancakeV3Factory
-      startBlock: 69450757
-    mapping:
-      kind: ethereum/events
-      apiVersion: 0.0.9
-      language: wasm/assemblyscript
-      entities:
-        - Pool
-        - Token
-      abis:
-        - name: PancakeV3Factory
-          file: ./abis/PancakeV3Factory.json
-        - name: ERC20
-          file: ./abis/ERC20.json
-        - name: ERC20SymbolBytes
-          file: ./abis/ERC20SymbolBytes.json
-        - name: ERC20NameBytes
-          file: ./abis/ERC20NameBytes.json
-        - name: PancakeV3Pool
-          file: ./abis/PancakeV3Pool.json
-      eventHandlers:
-        - event: PoolCreated(indexed address,indexed address,indexed uint24,int24,address)
-          handler: handlePoolCreated
-      file: ./src/pancake-v-3-factory.ts
-templates:
-  - kind: ethereum/contract
-    name: PancakeV3Pool
-    network: bsc
-    source:
-      abi: PancakeV3Pool
-    mapping:
-      kind: ethereum/events
-      apiVersion: 0.0.9
-      language: wasm/assemblyscript
-      file: ./src/pancake-v-3-pool.ts
-      entities:
-        - Pool
-        - Token
-      abis:
-        - name: PancakeV3Pool
-          file: ./abis/PancakeV3Pool.json
-        - name: PancakeV3Factory
-          file: ./abis/PancakeV3Factory.json
-        - name: ERC20
-          file: ./abis/ERC20.json
-      eventHandlers:
-        - event: Mint(address,indexed address,indexed int24,indexed int24,uint128,uint256,uint256)
-          handler: handleMint
-        - event: Burn(indexed address,indexed int24,indexed int24,uint128,uint256,uint256)
-          handler: handleBurn

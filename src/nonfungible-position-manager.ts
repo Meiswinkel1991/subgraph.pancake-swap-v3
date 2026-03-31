@@ -1,95 +1,90 @@
-/* eslint-disable prefer-const */
-import { Address } from "@graphprotocol/graph-ts";
+import { Address, BigInt } from "@graphprotocol/graph-ts";
 import {
   DecreaseLiquidity as DecreaseLiquidityEvent,
   IncreaseLiquidity,
   Transfer,
   Collect as CollectEvent,
+  NonfungiblePositionManager,
 } from "../generated/NonfungiblePositionManager/NonfungiblePositionManager";
-import { loadTransaction, updateUserPosition } from "./utils/schema";
-import { ADDRESS_ZERO, MASTERCHEF_ADDRESS, ZERO_BI } from "./utils/constants";
-import { Collect, DecreaseLiquidity, UserPosition } from "../generated/schema";
+import { PancakeV3Factory } from "../generated/NonfungiblePositionManager/PancakeV3Factory";
+import { Collect, DecreaseLiquidity, UserPosition, Vault } from "../generated/schema";
+import { NONFUNGIBLE_POSITION_MANAGER, PANCAKE_V3_FACTORY } from "./constants";
 
-export function handleIncreaseLiquidity(event: IncreaseLiquidity): void {
-  let transaction = loadTransaction(event);
-  transaction.tokenId = event.params.tokenId;
-  transaction.increaseLiquidityAmount = event.params.liquidity;
-  transaction.save();
-  updateUserPosition(event, transaction);
-}
-
-export function handleDecreaseLiquidity(event: DecreaseLiquidityEvent): void {
-  let transaction = loadTransaction(event);
-  transaction.tokenId = event.params.tokenId;
-  transaction.decreaseLiquidityAmount = event.params.liquidity;
-  transaction.save();
-
-  let userPosition = UserPosition.load(event.params.tokenId.toString());
-  if (userPosition) {
-    let decreaseLiquidity = DecreaseLiquidity.load(
-      event.transaction.hash.concatI32(event.logIndex.toI32())
-    );
-
-    if (!decreaseLiquidity) {
-      decreaseLiquidity = new DecreaseLiquidity(
-        event.transaction.hash.concatI32(event.logIndex.toI32())
-      );
-      decreaseLiquidity.liquidity = event.params.liquidity;
-      decreaseLiquidity.amount0 = event.params.amount0;
-      decreaseLiquidity.amount1 = event.params.amount1;
-      decreaseLiquidity.position = userPosition.id;
-      decreaseLiquidity.blockNumber = event.block.number;
-      decreaseLiquidity.blockTimestamp = event.block.timestamp;
-      decreaseLiquidity.transactionHash = event.transaction.hash;
-      decreaseLiquidity.save();
-    }
-  }
-
-  updateUserPosition(event, transaction);
+function isVault(address: Address): boolean {
+  return Vault.load(address.toHexString()) != null;
 }
 
 export function handleTransfer(event: Transfer): void {
-  let transaction = loadTransaction(event);
-  if (event.params.from.equals(Address.fromString(ADDRESS_ZERO))) {
-    transaction.positionOwner = event.params.to;
-  } else {
-    let userPosition = UserPosition.load(event.params.tokenId.toString());
-    if (userPosition) {
-      userPosition.owner = event.params.to;
-      if (!event.params.to.equals(Address.fromString(MASTERCHEF_ADDRESS))) {
-        userPosition.originOwner = event.params.to;
-      }
-      userPosition.save();
-    }
-  }
-  transaction.save();
+  if (!isVault(event.params.to)) return;
+
+  let npm = NonfungiblePositionManager.bind(
+    Address.fromString(NONFUNGIBLE_POSITION_MANAGER)
+  );
+  let posResult = npm.try_positions(event.params.tokenId);
+  if (posResult.reverted) return;
+
+  let token0 = posResult.value.getToken0();
+  let token1 = posResult.value.getToken1();
+  let fee = posResult.value.getFee();
+  let tickLower = posResult.value.getTickLower();
+  let tickUpper = posResult.value.getTickUpper();
+  let liquidity = posResult.value.getLiquidity();
+
+  let factory = PancakeV3Factory.bind(Address.fromString(PANCAKE_V3_FACTORY));
+  let poolResult = factory.try_getPool(token0, token1, fee);
+  let pool = poolResult.reverted ? "" : poolResult.value.toHexString();
+
+  let position = new UserPosition(event.params.tokenId.toString());
+  position.vault = event.params.to.toHexString();
+  position.pool = pool;
+  position.liquidity = liquidity;
+  position.tickLower = BigInt.fromI32(tickLower);
+  position.tickUpper = BigInt.fromI32(tickUpper);
+  position.createdAtTimestamp = event.block.timestamp;
+  position.createdAtBlockNumber = event.block.number;
+  position.save();
+}
+
+export function handleIncreaseLiquidity(event: IncreaseLiquidity): void {
+  let position = UserPosition.load(event.params.tokenId.toString());
+  if (position == null) return;
+  position.liquidity = position.liquidity.plus(event.params.liquidity);
+  position.save();
+}
+
+export function handleDecreaseLiquidity(event: DecreaseLiquidityEvent): void {
+  let position = UserPosition.load(event.params.tokenId.toString());
+  if (position == null) return;
+  position.liquidity = position.liquidity.minus(event.params.liquidity);
+  position.save();
+
+  let entity = new DecreaseLiquidity(
+    event.transaction.hash.concatI32(event.logIndex.toI32())
+  );
+  entity.liquidity = event.params.liquidity;
+  entity.amount0 = event.params.amount0;
+  entity.amount1 = event.params.amount1;
+  entity.position = position.id;
+  entity.blockNumber = event.block.number;
+  entity.blockTimestamp = event.block.timestamp;
+  entity.transactionHash = event.transaction.hash;
+  entity.save();
 }
 
 export function handleCollect(event: CollectEvent): void {
-  let userPosition = UserPosition.load(event.params.tokenId.toString());
-  if (userPosition) {
-    let collect = Collect.load(
-      event.transaction.hash.concatI32(event.logIndex.toI32())
-    );
-    if (!collect) {
-      collect = new Collect(
-        event.transaction.hash.concatI32(event.logIndex.toI32())
-      );
-      collect.amount0 = ZERO_BI;
-      collect.amount1 = ZERO_BI;
-    }
+  let position = UserPosition.load(event.params.tokenId.toString());
+  if (position == null) return;
 
-    collect.amount0 = collect.amount0.plus(event.params.amount0);
-    collect.amount1 = collect.amount1.plus(event.params.amount1);
-    collect.tokenId = event.params.tokenId;
-    collect.recipient = event.params.recipient;
-
-    collect.position = userPosition.id;
-
-    collect.blockNumber = event.block.number;
-    collect.blockTimestamp = event.block.timestamp;
-    collect.transactionHash = event.transaction.hash;
-
-    collect.save();
-  }
+  let entity = new Collect(
+    event.transaction.hash.concatI32(event.logIndex.toI32())
+  );
+  entity.tokenId = event.params.tokenId;
+  entity.recipient = event.params.recipient;
+  entity.amount0 = event.params.amount0;
+  entity.amount1 = event.params.amount1;
+  entity.position = position.id;
+  entity.blockNumber = event.block.number;
+  entity.blockTimestamp = event.block.timestamp;
+  entity.transactionHash = event.transaction.hash;
+  entity.save();
 }
